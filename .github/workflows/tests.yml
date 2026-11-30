@@ -148,6 +148,14 @@ jobs:
       - name: Test release input and provenance validation
         run: python3 tools/test_validate_release.py
 
+      - name: Install Rust
+        shell: bash
+        run: |
+          if [ ! -x "$HOME/.cargo/bin/rustc" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - name: Test transactional recovery bundle activation
         run: |
           rustc --edition=2021 --test recovery/src/bundle_transaction.rs \
