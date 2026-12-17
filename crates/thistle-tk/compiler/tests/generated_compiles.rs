@@ -9,8 +9,12 @@ const CSS: &str = include_str!("../fixtures/weather.css");
 
 #[test]
 fn generated_direct_tree_rust_type_checks_against_local_toolkit() {
-    let generated = compile_to_rust(MARKUP, CSS, &CompileOptions::new("WeatherUi", "build_weather"))
-        .expect("compile fixture");
+    let generated = compile_to_rust(
+        MARKUP,
+        CSS,
+        &CompileOptions::new("WeatherUi", "build_weather"),
+    )
+    .expect("compile fixture");
 
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

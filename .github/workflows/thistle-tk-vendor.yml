@@ -1,0 +1,40 @@
+name: Toolkit vendor check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  thistle-tk-vendor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: os
+          persist-credentials: false
+
+      - name: Test toolkit vendor checker
+        working-directory: os
+        run: python3 tools/test_check_thistle_tk_vendor.py
+
+      - name: Read toolkit pin
+        id: pin
+        working-directory: os
+        run: |
+          pin=$(python3 tools/check_thistle_tk_vendor.py --print-pin)
+          printf 'sha=%s\n' "$pin" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+        with:
+          repository: wan0net/thistle-tk
+          ref: ${{ steps.pin.outputs.sha }}
+          path: upstream
+          persist-credentials: false
+
+      - name: Check toolkit snapshot
+        working-directory: os
+        run: python3 tools/check_thistle_tk_vendor.py --upstream ../upstream

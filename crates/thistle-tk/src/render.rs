@@ -25,7 +25,7 @@ use u8g2_fonts::{
 
 use crate::color::Color;
 use crate::theme::Theme;
-use crate::tree::UiTree;
+use crate::tree::{dropdown_popup_rect, UiTree};
 use crate::widget::{FontSize, IconKind, Widget};
 
 // ---------------------------------------------------------------------------
@@ -81,6 +81,9 @@ where
     M: ColorMapper,
 {
     render_node(tree, tree.root(), theme, mapper, target, 0);
+    tree.walk_open_dropdowns(&mut |_, dropdown, scroll_y| {
+        draw_dropdown_options(dropdown, scroll_y, theme, mapper, target);
+    });
 }
 
 /// Render only the dirty region of the widget tree.
@@ -298,38 +301,8 @@ fn render_node<D, M>(
         }
     }
 
-    // Compute the effective scroll offset for children of this node.
-    let child_scroll = if let Some(Widget::Container(c)) = tree.get(id) {
-        scroll_y + c.scroll_offset
-    } else {
-        scroll_y
-    };
-
-    // For scrollable containers, get bounds for culling.
-    let clip_bounds = if child_scroll != scroll_y {
-        // This container applies its own scroll — cull children outside it.
-        tree.get(id).map(|w| {
-            let c = w.common();
-            (c.pos.y - scroll_y, c.pos.y - scroll_y + c.size.h as i32)
-        })
-    } else {
-        None
-    };
-
-    // Render children in order (painter's algorithm — last child on top).
-    for &child_id in tree.children(id) {
-        // Basic culling: skip children entirely outside the scrollable container.
-        if let Some((clip_top, clip_bottom)) = clip_bounds {
-            if let Some(child_w) = tree.get(child_id) {
-                let cc = child_w.common();
-                let child_top = cc.pos.y - child_scroll;
-                let child_bottom = child_top + cc.size.h as i32;
-                if child_bottom <= clip_top || child_top >= clip_bottom {
-                    continue;
-                }
-            }
-        }
-        render_node(tree, child_id, theme, mapper, target, child_scroll);
+    for (child, child_scroll) in tree.rendered_children(id, scroll_y) {
+        render_node(tree, child, theme, mapper, target, child_scroll);
     }
 
     // Draw scrollbar for scrollable containers after children are rendered.
@@ -1265,48 +1238,60 @@ fn draw_dropdown<D, M>(
     // Down arrow indicator on the right.
     let arrow_x = c.pos.x + c.size.w as i32 - 14;
     draw_text_u8g2("v", arrow_x, ty, &FontSize::Normal, text_color, target);
+}
 
-    // Open state: draw option list below.
-    if dd.open {
-        let item_h = c.size.h;
-        let list_y = dy + c.size.h as i32;
-        let option_count = dd.options.len() as u32;
-        let list_h = item_h * option_count;
+fn draw_dropdown_options<D, M>(
+    dd: &crate::widget::DropdownWidget,
+    scroll_y: i32,
+    theme: &Theme,
+    mapper: &M,
+    target: &mut D,
+) where
+    D: DrawTarget<Color = M::TargetColor>,
+    M: ColorMapper,
+{
+    let c = &dd.common;
+    let item_h = c.size.h;
+    let list_rect = dropdown_popup_rect(dd, scroll_y);
+    if list_rect.size.height == 0 || list_rect.size.width == 0 {
+        return;
+    }
+    let list_y = list_rect.top_left.y;
+    let bg_style = PrimitiveStyleBuilder::new()
+        .fill_color(mapper.map(dd.bg_color, theme))
+        .stroke_color(mapper.map(Color::TextSecondary, theme))
+        .stroke_width(1)
+        .build();
+    let _ = list_rect.into_styled(bg_style).draw(target);
 
-        // List background.
-        let list_rect = Rectangle::new(
-            Point::new(c.pos.x, list_y),
-            embedded_graphics::geometry::Size::new(c.size.w, list_h),
-        );
-        let _ = list_rect.into_styled(bg_style).draw(target);
-        let _ = list_rect.into_styled(border_style).draw(target);
+    let fh = font_height(&FontSize::Normal) as i32;
+    let tx = c.pos.x + 4;
+    let text_color = mapper.map(dd.text_color, theme);
+    for (i, option) in dd.options.iter().enumerate() {
+        let oy = list_y + (i as i32 * item_h as i32);
 
-        for (i, option) in dd.options.iter().enumerate() {
-            let oy = list_y + (i as i32 * item_h as i32);
-
-            // Highlight selected option.
-            if i == dd.selected as usize {
-                let highlight_color = mapper.map(Color::Primary, theme);
-                let highlight_rect = Rectangle::new(
-                    Point::new(c.pos.x, oy),
-                    embedded_graphics::geometry::Size::new(c.size.w, item_h),
-                );
-                let highlight_style = PrimitiveStyleBuilder::new()
-                    .fill_color(highlight_color)
-                    .build();
-                let _ = highlight_rect.into_styled(highlight_style).draw(target);
-            }
-
-            let oty = oy + ((item_h as i32 - fh) / 2) + fh;
-            draw_text_u8g2(
-                option.as_str(),
-                tx,
-                oty,
-                &FontSize::Normal,
-                text_color,
-                target,
+        // Highlight selected option.
+        if i == dd.selected as usize {
+            let highlight_color = mapper.map(Color::Primary, theme);
+            let highlight_rect = Rectangle::new(
+                Point::new(c.pos.x, oy),
+                embedded_graphics::geometry::Size::new(c.size.w, item_h),
             );
+            let highlight_style = PrimitiveStyleBuilder::new()
+                .fill_color(highlight_color)
+                .build();
+            let _ = highlight_rect.into_styled(highlight_style).draw(target);
         }
+
+        let oty = oy + ((item_h as i32 - fh) / 2) + fh;
+        draw_text_u8g2(
+            option.as_str(),
+            tx,
+            oty,
+            &FontSize::Normal,
+            text_color,
+            target,
+        );
     }
 }
 
@@ -1405,6 +1390,40 @@ mod tests {
         ButtonWidget, ContainerWidget, IconKind, LabelWidget, Pos, Size as WidgetSize, Widget,
     };
     use embedded_graphics::{mock_display::MockDisplay, pixelcolor::BinaryColor};
+
+    #[test]
+    fn expanded_dropdown_paints_above_later_sibling() {
+        use super::ColorMapper;
+        use crate::widget::DropdownWidget;
+        use embedded_graphics::pixelcolor::RgbColor;
+
+        let mut tree = UiTree::new(Widget::Container(ContainerWidget::default()));
+        let root = tree.root();
+        let mut dropdown = DropdownWidget {
+            open: true,
+            ..Default::default()
+        };
+        dropdown.common.size = WidgetSize { w: 48, h: 20 };
+        dropdown.options.push("Option".try_into().unwrap()).unwrap();
+        let popup_color = super::RgbMapper.map(crate::Color::Primary, &Theme::monochrome());
+        tree.add_child(root, Widget::Dropdown(dropdown)).unwrap();
+
+        let mut sibling = ContainerWidget::default();
+        sibling.common.pos = Pos { x: 0, y: 20 };
+        sibling.common.size = WidgetSize { w: 48, h: 20 };
+        sibling.common.bg_color = Some(crate::Color::White);
+        tree.add_child(root, Widget::Container(sibling)).unwrap();
+
+        let mut display = MockDisplay::new();
+        display.set_allow_overdraw(true);
+        display.set_allow_out_of_bounds_drawing(true);
+        render(&tree, &Theme::monochrome(), &super::RgbMapper, &mut display);
+        assert_ne!(popup_color, super::Rgb565::WHITE);
+        assert_eq!(
+            display.get_pixel(super::Point::new(44, 30)),
+            Some(popup_color)
+        );
+    }
 
     #[test]
     fn render_empty_tree() {
