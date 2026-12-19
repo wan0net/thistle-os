@@ -71,9 +71,9 @@ jobs:
             build
             managed_components
             components/kernel_rs/target
-          key: espidf-v5.5-rust-${{ matrix.arch }}-${{ hashFiles('components/**/*.c', 'components/**/*.h', 'components/kernel_rs/src/**', 'main/**', 'sdkconfig.defaults*', 'partitions.csv') }}
+          key: espidf-v5.5-rust-${{ matrix.arch }}-${{ hashFiles('**/idf_component.yml') }}-${{ hashFiles('components/**/*.c', 'components/**/*.h', 'components/kernel_rs/src/**', 'main/**', 'sdkconfig.defaults*', 'partitions.csv') }}
           restore-keys: |
-            espidf-v5.5-rust-${{ matrix.arch }}-
+            espidf-v5.5-rust-${{ matrix.arch }}-${{ hashFiles('**/idf_component.yml') }}-
 
       - name: Build firmware
         shell: bash
