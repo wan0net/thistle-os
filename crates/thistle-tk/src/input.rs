@@ -7,8 +7,9 @@
 
 use core::sync::atomic::{AtomicI32, Ordering};
 
-use crate::tree::UiTree;
+use crate::tree::{dropdown_popup_rect, UiTree};
 use crate::widget::{Widget, WidgetId};
+use embedded_graphics::prelude::Point;
 
 /// Last Y coordinate of an active touch, used to compute scroll deltas.
 /// A value of -1 means no active touch.
@@ -93,9 +94,10 @@ pub fn dispatch_input(tree: &mut UiTree, event: &InputEvent) -> bool {
 
 fn dispatch_touch_down(tree: &mut UiTree, x: i32, y: i32) -> bool {
     // If any dropdown is open and the tap is outside it, close it.
-    close_open_dropdowns_if_outside(tree, x, y);
+    let hit = tree.find_at_point(x, y);
+    close_other_dropdowns(tree, hit);
 
-    let Some(hit) = tree.find_at_point(x, y) else {
+    let Some(hit) = hit else {
         return false;
     };
 
@@ -190,7 +192,7 @@ fn dispatch_touch_up(tree: &mut UiTree, x: i32, y: i32) -> bool {
 
     // Handle Dropdown: tap toggles open state, or selects an option.
     if let Some(Widget::Dropdown(_)) = tree.get(hit) {
-        handle_dropdown_tap(tree, hit, x, y);
+        toggle_dropdown(tree, hit, Some(Point::new(x, y)));
         return true;
     }
 
@@ -504,11 +506,7 @@ fn handle_enter(tree: &mut UiTree, focused: WidgetId) -> bool {
 
     // Dropdown: toggle open.
     if let Some(Widget::Dropdown(_)) = tree.get(focused) {
-        let Widget::Dropdown(dd) = tree.get_mut(focused).unwrap() else {
-            unreachable!()
-        };
-        dd.open = !dd.open;
-        tree.mark_dirty(focused);
+        toggle_dropdown(tree, focused, None);
         return true;
     }
 
@@ -549,13 +547,13 @@ fn update_slider_value(tree: &mut UiTree, id: WidgetId, x: i32) {
 // Dropdown helpers
 // ---------------------------------------------------------------------------
 
-fn close_open_dropdowns_if_outside(tree: &mut UiTree, x: i32, y: i32) {
+fn close_other_dropdowns(tree: &mut UiTree, hit: Option<WidgetId>) {
     // Collect IDs of open dropdowns.
     let root = tree.root();
     let mut open_ids = alloc::vec::Vec::new();
     tree.walk(root, &mut |id, w| {
         if let Widget::Dropdown(dd) = w {
-            if dd.open {
+            if dd.open && Some(id) != hit {
                 open_ids.push(id);
             }
         }
@@ -563,79 +561,41 @@ fn close_open_dropdowns_if_outside(tree: &mut UiTree, x: i32, y: i32) {
     });
 
     for id in open_ids {
-        let inside = {
-            let Some(Widget::Dropdown(dd)) = tree.get(id) else {
-                continue;
-            };
-            let c = &dd.common;
-            let total_h = c.size.h as i32 + (c.size.h as i32 * dd.options.len() as i32);
-            x >= c.pos.x && x < c.pos.x + c.size.w as i32 && y >= c.pos.y && y < c.pos.y + total_h
-        };
-        if !inside {
-            if let Some(Widget::Dropdown(dd)) = tree.get_mut(id) {
-                dd.open = false;
-            }
-            tree.mark_dirty(id);
+        tree.mark_dirty(id);
+        if let Some(Widget::Dropdown(dd)) = tree.get_mut(id) {
+            dd.open = false;
         }
     }
 }
 
-fn handle_dropdown_tap(tree: &mut UiTree, id: WidgetId, _x: i32, y: i32) {
-    let (was_open, item_h, pos_y, option_count, on_change, wid) = {
-        let Some(Widget::Dropdown(dd)) = tree.get(id) else {
-            return;
-        };
-        (
-            dd.open,
-            dd.common.size.h as i32,
-            dd.common.pos.y,
-            dd.options.len(),
-            dd.on_change,
-            dd.common.id,
-        )
-    };
-
-    if !was_open {
-        // Open the dropdown.
-        if let Some(Widget::Dropdown(dd)) = tree.get_mut(id) {
-            dd.open = true;
-        }
-        tree.mark_dirty(id);
+fn toggle_dropdown(tree: &mut UiTree, id: WidgetId, point: Option<Point>) {
+    let Some(Widget::Dropdown(dd)) = tree.get(id) else {
         return;
-    }
+    };
+    let was_open = dd.open;
+    let selected = point.filter(|_| was_open).and_then(|point| {
+        let popup = dropdown_popup_rect(dd, tree.scroll_offset_at(id));
+        popup
+            .contains(point)
+            .then(|| ((point.y - popup.top_left.y) / dd.common.size.h as i32) as usize)
+    });
 
-    // Dropdown is open — check if tap is on an option.
-    let list_top = pos_y + item_h;
-    if y >= list_top && option_count > 0 {
-        let option_idx = ((y - list_top) / item_h) as usize;
-        if option_idx < option_count {
-            let selected_text = {
-                let Widget::Dropdown(dd) = tree.get_mut(id).unwrap() else {
-                    unreachable!()
-                };
-                dd.selected = option_idx as u8;
-                dd.open = false;
-                dd.options.get(option_idx).map(|s| {
-                    let mut buf = heapless::String::<32>::new();
-                    let _ = buf.push_str(s.as_str());
-                    buf
-                })
-            };
-            tree.mark_dirty(id);
-            if let Some(cb) = on_change {
-                if let Some(text) = &selected_text {
-                    cb(wid, text.as_str());
-                }
-            }
-            return;
+    if was_open {
+        tree.mark_dirty(id);
+    }
+    let Some(Widget::Dropdown(dd)) = tree.get_mut(id) else {
+        return;
+    };
+    dd.open = !was_open;
+    if let Some(index) = selected {
+        dd.selected = index as u8;
+        if let Some(callback) = dd.on_change {
+            callback(dd.common.id, dd.options[index].as_str());
         }
     }
-
-    // Tap on the closed portion — just close it.
-    if let Some(Widget::Dropdown(dd)) = tree.get_mut(id) {
-        dd.open = false;
+    if !was_open {
+        tree.mark_dirty(id);
     }
-    tree.mark_dirty(id);
 }
 
 // ---------------------------------------------------------------------------
@@ -696,6 +656,96 @@ fn collect_focusable_recursive(
 mod tests {
     use super::*;
     use crate::widget::*;
+
+    fn test_bounds(tree: &mut UiTree, id: WidgetId, y: i32, h: u32) {
+        let common = tree.get_mut(id).unwrap().common_mut();
+        common.pos = Pos { x: 0, y };
+        common.size = Size { w: 64, h };
+    }
+
+    fn tap(tree: &mut UiTree, y: i32) {
+        dispatch_input(tree, &InputEvent::TouchDown { x: 8, y });
+        dispatch_input(tree, &InputEvent::TouchUp { x: 8, y });
+    }
+
+    #[test]
+    fn expanded_dropdown_selects_over_sibling_and_closes_on_outside_tap() {
+        let mut tree = UiTree::new(Widget::Container(ContainerWidget::default()));
+        let root = tree.root();
+        test_bounds(&mut tree, root, 0, 100);
+        let mut dropdown = DropdownWidget::default();
+        for option in ["First", "Second"] {
+            dropdown.options.push(option.try_into().unwrap()).unwrap();
+        }
+        dropdown.on_change = Some(|_, value| assert_eq!(value, "Second"));
+        let dropdown = tree.add_child(root, Widget::Dropdown(dropdown)).unwrap();
+        test_bounds(&mut tree, dropdown, 0, 20);
+        let sibling = tree
+            .add_child(root, Widget::Switch(SwitchWidget::default()))
+            .unwrap();
+        test_bounds(&mut tree, sibling, 40, 20);
+
+        tap(&mut tree, 10);
+        tap(&mut tree, 40);
+        assert!(
+            matches!(tree.get(dropdown), Some(Widget::Dropdown(dd)) if dd.selected == 1 && !dd.open)
+        );
+        assert!(matches!(tree.get(sibling), Some(Widget::Switch(sw)) if !sw.on));
+
+        tap(&mut tree, 10);
+        tap(&mut tree, 60);
+        assert!(matches!(tree.get(dropdown), Some(Widget::Dropdown(dd)) if !dd.open));
+    }
+
+    #[test]
+    fn nested_scroll_hits_child_at_rendered_position() {
+        let mut tree = UiTree::new(Widget::Container(ContainerWidget {
+            scroll_offset: 10,
+            ..Default::default()
+        }));
+        let root = tree.root();
+        test_bounds(&mut tree, root, 0, 80);
+        let inner = tree
+            .add_child(
+                root,
+                Widget::Container(ContainerWidget {
+                    scroll_offset: 15,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        test_bounds(&mut tree, inner, 20, 60);
+        let child = tree
+            .add_child(inner, Widget::Switch(SwitchWidget::default()))
+            .unwrap();
+        test_bounds(&mut tree, child, 45, 10);
+
+        assert_eq!(tree.find_at_point(8, 20), Some(child));
+        assert_eq!(tree.find_at_point(8, 45), Some(inner));
+        tap(&mut tree, 20);
+        assert!(matches!(tree.get(child), Some(Widget::Switch(sw)) if sw.on));
+
+        let mut dropdown = DropdownWidget::default();
+        for option in ["First", "Second"] {
+            dropdown.options.push(option.try_into().unwrap()).unwrap();
+        }
+        let dropdown = tree.add_child(inner, Widget::Dropdown(dropdown)).unwrap();
+        test_bounds(&mut tree, dropdown, 65, 20);
+
+        // The header renders at y=40. The second row begins at y=80,
+        // beyond the inner container and root bounds.
+        tap(&mut tree, 40);
+        assert!(matches!(tree.get(dropdown), Some(Widget::Dropdown(dd)) if dd.open));
+        tree.clear_dirty_rect();
+        tap(&mut tree, 80);
+        assert!(tree.get_dirty_rect().unwrap().contains(Point::new(8, 99)));
+        assert!(
+            matches!(tree.get(dropdown), Some(Widget::Dropdown(dd)) if dd.selected == 1 && !dd.open)
+        );
+        tap(&mut tree, 40);
+        tap(&mut tree, 40);
+        assert!(matches!(tree.get(dropdown), Some(Widget::Dropdown(dd)) if !dd.open));
+    }
 
     #[test]
     fn touch_up_fires_button() {

@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use embedded_graphics::{prelude::Point, primitives::Rectangle};
 use heapless::Vec as HVec;
 
-use crate::widget::{Widget, WidgetId};
+use crate::widget::{DropdownWidget, Widget, WidgetId};
 
 /// Maximum number of children per node.
 pub const MAX_CHILDREN: usize = 32;
@@ -172,7 +172,7 @@ impl UiTree {
     /// children list is full.
     pub fn add_child(&mut self, parent: WidgetId, mut widget: Widget) -> Option<WidgetId> {
         // Validate parent.
-        if !self.nodes.get(parent as usize).map_or(false, |n| n.alive) {
+        if !self.nodes.get(parent as usize).is_some_and(|n| n.alive) {
             return None;
         }
 
@@ -220,7 +220,7 @@ impl UiTree {
         if id == self.root {
             return false; // cannot remove root
         }
-        if !self.nodes.get(id as usize).map_or(false, |n| n.alive) {
+        if !self.nodes.get(id as usize).is_some_and(|n| n.alive) {
             return false;
         }
 
@@ -258,10 +258,17 @@ impl UiTree {
         // Expand the dirty rect to include this widget's bounds.
         if let Some(node) = self.nodes.get(id as usize).filter(|n| n.alive) {
             let c = node.widget.common();
-            let widget_rect = Rectangle::new(
+            let mut widget_rect = Rectangle::new(
                 Point::new(c.pos.x, c.pos.y),
                 embedded_graphics::geometry::Size::new(c.size.w, c.size.h),
             );
+            if let Widget::Dropdown(dropdown) = &node.widget {
+                let scroll_y = self.scroll_offset_at(id);
+                widget_rect.top_left.y -= scroll_y;
+                if dropdown.open {
+                    widget_rect = union_rect(widget_rect, dropdown_popup_rect(dropdown, scroll_y));
+                }
+            }
             self.dirty_rect = Some(match self.dirty_rect {
                 Some(existing) => union_rect(existing, widget_rect),
                 None => widget_rect,
@@ -320,39 +327,102 @@ impl UiTree {
         }
     }
 
-    /// Find the deepest widget whose bounding box contains `(x, y)`.
+    /// Find an open dropdown option at `(x, y)`, or the deepest widget at that point.
     ///
     /// Returns `None` if no visible widget contains the point.
     pub fn find_at_point(&self, x: i32, y: i32) -> Option<WidgetId> {
-        self.find_at_point_rec(self.root, x, y)
+        let point = Point::new(x, y);
+        // Popups paint in tree order, so the last matching popup is on top.
+        let mut popup = None;
+        self.walk_open_dropdowns(&mut |id, dropdown, scroll_y| {
+            if dropdown_popup_rect(dropdown, scroll_y).contains(point) {
+                popup = Some(id);
+            }
+        });
+        popup.or_else(|| self.find_at_point_rec(self.root, point, 0))
     }
 
     // -- Internal helpers ---------------------------------------------------
 
-    fn find_at_point_rec(&self, id: WidgetId, x: i32, y: i32) -> Option<WidgetId> {
-        let node = self.nodes.get(id as usize).filter(|n| n.alive)?;
-        let c = node.widget.common();
+    pub(crate) fn scroll_offset_at(&self, mut id: WidgetId) -> i32 {
+        let mut scroll_y = 0;
+        while let Some(parent) = self.parent(id) {
+            if let Some(Widget::Container(container)) = self.get(parent) {
+                scroll_y += container.scroll_offset;
+            }
+            id = parent;
+        }
+        scroll_y
+    }
+
+    pub(crate) fn rendered_children(
+        &self,
+        id: WidgetId,
+        scroll_y: i32,
+    ) -> impl DoubleEndedIterator<Item = (WidgetId, i32)> + '_ {
+        let scroll = match self.get(id) {
+            Some(Widget::Container(container)) if container.scroll_offset != 0 => Some(container),
+            _ => None,
+        };
+        let child_scroll = scroll_y + scroll.map_or(0, |container| container.scroll_offset);
+        self.children(id).iter().copied().filter_map(move |child| {
+            if let Some(container) = scroll {
+                let c = self.get(child)?.common();
+                let top = c.pos.y - child_scroll;
+                let clip_top = container.common.pos.y - scroll_y;
+                let clip_bottom = clip_top + container.common.size.h as i32;
+                if top + c.size.h as i32 <= clip_top || top >= clip_bottom {
+                    return None;
+                }
+            }
+            Some((child, child_scroll))
+        })
+    }
+
+    pub(crate) fn walk_open_dropdowns(
+        &self,
+        visitor: &mut impl FnMut(WidgetId, &DropdownWidget, i32),
+    ) {
+        self.walk_open_dropdowns_rec(self.root, 0, visitor);
+    }
+
+    fn walk_open_dropdowns_rec(
+        &self,
+        id: WidgetId,
+        scroll_y: i32,
+        visitor: &mut impl FnMut(WidgetId, &DropdownWidget, i32),
+    ) {
+        let Some(widget) = self.get(id).filter(|widget| widget.common().visible) else {
+            return;
+        };
+        if let Widget::Dropdown(dropdown) = widget {
+            if dropdown.open {
+                visitor(id, dropdown, scroll_y);
+            }
+        }
+        for (child, child_scroll) in self.rendered_children(id, scroll_y) {
+            self.walk_open_dropdowns_rec(child, child_scroll, visitor);
+        }
+    }
+
+    fn find_at_point_rec(&self, id: WidgetId, point: Point, scroll_y: i32) -> Option<WidgetId> {
+        let c = self.get(id)?.common();
         if !c.visible {
             return None;
         }
 
-        let inside = x >= c.pos.x
-            && y >= c.pos.y
-            && x < c.pos.x + c.size.w as i32
-            && y < c.pos.y + c.size.h as i32;
-
-        if !inside {
-            return None;
-        }
-
         // Check children in reverse order (last child is drawn on top).
-        for &child in node.children.iter().rev() {
-            if let Some(hit) = self.find_at_point_rec(child, x, y) {
+        for (child, child_scroll) in self.rendered_children(id, scroll_y).rev() {
+            if let Some(hit) = self.find_at_point_rec(child, point, child_scroll) {
                 return Some(hit);
             }
         }
 
-        Some(id)
+        let bounds = Rectangle::new(
+            Point::new(c.pos.x, c.pos.y - scroll_y),
+            embedded_graphics::geometry::Size::new(c.size.w, c.size.h),
+        );
+        bounds.contains(point).then_some(id)
     }
 
     fn collect_subtree(&self, id: WidgetId, out: &mut alloc::vec::Vec<WidgetId>) {
@@ -363,6 +433,14 @@ impl UiTree {
             }
         }
     }
+}
+
+pub(crate) fn dropdown_popup_rect(dropdown: &DropdownWidget, scroll_y: i32) -> Rectangle {
+    let c = &dropdown.common;
+    Rectangle::new(
+        Point::new(c.pos.x, c.pos.y - scroll_y + c.size.h as i32),
+        embedded_graphics::geometry::Size::new(c.size.w, c.size.h * dropdown.options.len() as u32),
+    )
 }
 
 #[cfg(test)]
@@ -439,6 +517,36 @@ mod tests {
         assert_eq!(tree.find_at_point(15, 15), Some(child));
         assert_eq!(tree.find_at_point(80, 80), Some(tree.root()));
         assert_eq!(tree.find_at_point(200, 200), None);
+    }
+
+    #[test]
+    fn find_at_point_hits_partially_visible_child_past_scrolled_parent() {
+        let mut root = ContainerWidget::default();
+        root.common.size = Size { w: 100, h: 100 };
+        root.scroll_offset = 10;
+        let mut tree = UiTree::new(Widget::Container(root));
+
+        let mut inner = ContainerWidget::default();
+        inner.common.pos = Pos { x: 0, y: 20 };
+        inner.common.size = Size { w: 100, h: 60 };
+        inner.scroll_offset = 15;
+        let inner = tree
+            .add_child(tree.root(), Widget::Container(inner))
+            .unwrap();
+
+        let mut child = label("partially visible");
+        child.common_mut().pos = Pos { x: 0, y: 70 };
+        child.common_mut().size = Size { w: 100, h: 30 };
+        let child = tree.add_child(inner, child).unwrap();
+
+        let mut culled = label("fully culled");
+        culled.common_mut().pos = Pos { x: 0, y: 95 };
+        culled.common_mut().size = Size { w: 100, h: 30 };
+        tree.add_child(inner, culled).unwrap();
+
+        // The culled child starts at screen y=70 and would otherwise win.
+        assert_eq!(tree.find_at_point(5, 80), Some(tree.root()));
+        assert_eq!(tree.find_at_point(5, 72), Some(child));
     }
 
     #[test]

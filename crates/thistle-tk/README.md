@@ -33,30 +33,32 @@ App → Widget Tree → Layout Engine → Renderer → DrawTarget
 ## Usage
 
 ```rust
-use thistle_tk::*;
-use thistle_tk::widget::*;
-use thistle_tk::layout::Direction;
+use embedded_graphics::mock_display::MockDisplay;
+use thistle_tk::layout::{self, Rect};
+use thistle_tk::widget::{ButtonWidget, ContainerWidget, LabelWidget};
+use thistle_tk::{render, MonoMapper, Theme, UiTree, Widget};
 
-// Create the UI tree
-let mut tree = UiTree::new();
+let mut tree = UiTree::new(Widget::Container(ContainerWidget {
+    gap: 4,
+    ..Default::default()
+}));
 let root = tree.root();
 
-// Add widgets
-let label = tree.add_child(root, Widget::label("Hello, world!"));
-let button = tree.add_child(root, Widget::button("Press me", Some(on_click)));
+let label = LabelWidget {
+    text: "Hello".try_into().unwrap(),
+    ..Default::default()
+};
+let button = ButtonWidget {
+    text: "OK".try_into().unwrap(),
+    ..Default::default()
+};
+tree.add_child(root, Widget::Label(label)).unwrap();
+tree.add_child(root, Widget::Button(button)).unwrap();
 
-// Set container layout
-if let Some(w) = tree.get_mut(root) {
-    if let Widget::Container(c) = w {
-        c.direction = Direction::Column;
-        c.gap = 8;
-    }
-}
-
-// Layout and render
-let theme = Theme::monochrome();
-layout::layout(&mut tree, Rect { x: 0, y: 0, w: 240, h: 320 });
-render::render(&tree, &theme, &MonoMapper, &mut display);
+let mut display = MockDisplay::new();
+display.set_allow_overdraw(true);
+layout::layout(&mut tree, Rect { x: 4, y: 4, w: 56, h: 56 });
+render(&tree, &Theme::monochrome(), &MonoMapper, &mut display);
 ```
 
 ## Display backends

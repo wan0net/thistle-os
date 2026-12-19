@@ -35,7 +35,7 @@ pub struct Size {
 }
 
 /// Sizing hint used by the layout engine.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum SizeHint {
     /// Fixed pixel size.
     Fixed(u32),
@@ -44,13 +44,8 @@ pub enum SizeHint {
     /// Flex-grow weight (like CSS `flex-grow`).
     Flex(f32),
     /// Size to content.
+    #[default]
     Auto,
-}
-
-impl Default for SizeHint {
-    fn default() -> Self {
-        Self::Auto
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -572,6 +567,8 @@ impl Default for DropdownWidget {
 
 /// A widget in the UI tree.
 #[derive(Clone, Debug)]
+// Keep widget values inline in the arena without per-widget allocations.
+#[allow(clippy::large_enum_variant)]
 pub enum Widget {
     Container(ContainerWidget),
     Label(LabelWidget),

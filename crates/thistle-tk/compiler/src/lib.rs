@@ -135,9 +135,9 @@ pub fn compile_for_build_script(
     println!("cargo:rerun-if-changed={}", markup_path.display());
     println!("cargo:rerun-if-changed={}", css_path.display());
 
-    let out_dir = env::var_os("OUT_DIR")
-        .map(PathBuf::from)
-        .ok_or_else(|| Error::new("OUT_DIR is not set; compile_for_build_script must run from build.rs"))?;
+    let out_dir = env::var_os("OUT_DIR").map(PathBuf::from).ok_or_else(|| {
+        Error::new("OUT_DIR is not set; compile_for_build_script must run from build.rs")
+    })?;
     let out_path = out_dir.join(out_file_name);
     compile_files_to_path(markup_path, css_path, &out_path, options)?;
     Ok(out_path)
@@ -305,7 +305,9 @@ impl Selector {
         if selector.is_empty() {
             return Err(Error::new("empty CSS selector"));
         }
-        if selector.contains(char::is_whitespace) || selector.contains('>') || selector.contains(',')
+        if selector.contains(char::is_whitespace)
+            || selector.contains('>')
+            || selector.contains(',')
         {
             return Err(Error::new(format!(
                 "unsupported selector `{selector}`; use tag, .class, #id, or tag.class"
@@ -369,11 +371,9 @@ fn parse_css(css: &str) -> Result<Vec<CssRule>> {
             .ok_or_else(|| Error::new(format!("expected `{{` in CSS near `{}`", rest.trim())))?;
         let selector_text = rest[..open].trim();
         let after_open = &rest[open + 1..];
-        let close = after_open.find('}').ok_or_else(|| {
-            Error::new(format!(
-                "expected `}}` for CSS rule `{selector_text}`"
-            ))
-        })?;
+        let close = after_open
+            .find('}')
+            .ok_or_else(|| Error::new(format!("expected `}}` for CSS rule `{selector_text}`")))?;
         let body = &after_open[..close];
         let selector = Selector::parse(selector_text)?;
         let declarations = parse_declarations(body, selector_text)?;
@@ -818,7 +818,11 @@ impl<'a> Codegen<'a> {
             }
             ElementKind::Progress => {
                 writeln!(out, "    let {var} = {{").unwrap();
-                writeln!(out, "        let mut widget = ProgressBarWidget::default();").unwrap();
+                writeln!(
+                    out,
+                    "        let mut widget = ProgressBarWidget::default();"
+                )
+                .unwrap();
                 if let Some(value) = node.attr("value") {
                     let value = parse_u16(value, "value", "progress attribute")?.min(100);
                     writeln!(out, "        widget.value = {value};").unwrap();
@@ -901,11 +905,7 @@ impl<'a> Codegen<'a> {
             .unwrap();
         }
         if let Some(radius) = style.radius {
-            writeln!(
-                out,
-                "        {widget_var}.common.border_radius = {radius};"
-            )
-            .unwrap();
+            writeln!(out, "        {widget_var}.common.border_radius = {radius};").unwrap();
         }
         if let Some(background) = style.background {
             writeln!(
@@ -1365,8 +1365,12 @@ mod tests {
 
     #[test]
     fn generates_launcher_style_rust() {
-        let out = compile_to_rust(MARKUP, CSS, &CompileOptions::new("WeatherUi", "build_weather"))
-            .expect("compile UI");
+        let out = compile_to_rust(
+            MARKUP,
+            CSS,
+            &CompileOptions::new("WeatherUi", "build_weather"),
+        )
+        .expect("compile UI");
 
         assert!(out.contains("pub struct WeatherUi"));
         assert!(out.contains("pub content: WidgetId"));
@@ -1387,7 +1391,9 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(err.message().contains("unsupported CSS property `position`"));
+        assert!(err
+            .message()
+            .contains("unsupported CSS property `position`"));
     }
 
     #[test]

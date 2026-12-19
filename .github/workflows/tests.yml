@@ -47,7 +47,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsdl2-dev pkg-config cmake build-essential libcurl4-openssl-dev
+          sudo apt-get install -y libsdl2-dev pkg-config cmake build-essential libcurl4-openssl-dev python3-venv rustc
 
       - name: Configure simulator unit tests
         run: cmake -S simulator -B simulator/build-tests
@@ -123,8 +123,11 @@ jobs:
 
       - name: Test secure signing-key generation
         run: |
-          python3 -m pip install -r tools/requirements.txt
-          python3 tools/test_sign.py
+          signing_venv="$(mktemp -d "$RUNNER_TEMP/thistle-test-signing.XXXXXX")"
+          trap 'rm -rf "$signing_venv"' EXIT
+          python3 -m venv "$signing_venv"
+          "$signing_venv/bin/python" -m pip install -r tools/requirements.txt
+          "$signing_venv/bin/python" tools/test_sign.py
 
       - name: Test standalone package publication
         run: |

@@ -42,8 +42,13 @@ fn run() -> Result<(), String> {
     let fn_name = fn_name.unwrap_or_else(|| "build_ui".to_owned());
 
     let options = CompileOptions::new(struct_name, fn_name);
-    compile_files_to_path(PathBuf::from(markup), PathBuf::from(css), PathBuf::from(out), &options)
-        .map_err(|err| err.to_string())
+    compile_files_to_path(
+        PathBuf::from(markup),
+        PathBuf::from(css),
+        PathBuf::from(out),
+        &options,
+    )
+    .map_err(|err| err.to_string())
 }
 
 fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
