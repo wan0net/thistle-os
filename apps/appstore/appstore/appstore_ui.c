@@ -210,15 +210,32 @@ static lv_obj_t *create_action_button(lv_obj_t *parent, const char *label, int w
 }
 
 /* ------------------------------------------------------------------ */
-/* Installed-app check                                                  */
+/* Catalog action validation                                            */
 /* ------------------------------------------------------------------ */
 
-static bool app_is_installed(const char *app_id)
+static bool catalog_id_is_safe(const catalog_entry_t *entry)
 {
-    char path[300];
-    snprintf(path, sizeof(path), "%s/%s.app.elf", APPS_DIR, app_id);
+    const char *end = memchr(entry->id, '\0', sizeof(entry->id));
+    return end && end != entry->id && !strstr(entry->id, "..") &&
+           strspn(entry->id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
+               == (size_t)(end - entry->id);
+}
+
+static bool can_install_entry(const catalog_entry_t *entry)
+{
+    return (entry->type == CATALOG_TYPE_APP || entry->type == CATALOG_TYPE_WM) &&
+           catalog_id_is_safe(entry);
+}
+
+/* Only the flat legacy ELF is managed by the catalog Remove action. */
+static bool find_legacy_app(const catalog_entry_t *entry, char *path, size_t path_size)
+{
+    if (entry->type != CATALOG_TYPE_APP || !catalog_id_is_safe(entry)) return false;
+
+    int len = snprintf(path, path_size, "%s/%s.app.elf", APPS_DIR, entry->id);
     struct stat st;
-    return (stat(path, &st) == 0);
+    return len >= 0 && (size_t)len < path_size && stat(path, &st) == 0 &&
+           S_ISREG(st.st_mode);
 }
 
 static void ensure_apps_dir(void)
@@ -265,7 +282,8 @@ static void save_catalog_cache(void)
         const catalog_entry_t *e = &s_store.entries[i];
         const char *type_str =
             (e->type == CATALOG_TYPE_FIRMWARE) ? "firmware" :
-            (e->type == CATALOG_TYPE_DRIVER)   ? "driver"   : "app";
+            (e->type == CATALOG_TYPE_DRIVER)   ? "driver"   :
+            (e->type == CATALOG_TYPE_WM)       ? "wm"       : "app";
 
         fprintf(f,
             "    {\n"
@@ -402,10 +420,10 @@ static esp_err_t load_catalog_local(void)
         }
         if (strcmp(type_str, "firmware") == 0)   e->type = CATALOG_TYPE_FIRMWARE;
         else if (strcmp(type_str, "driver") == 0) e->type = CATALOG_TYPE_DRIVER;
+        else if (strcmp(type_str, "wm") == 0)     e->type = CATALOG_TYPE_WM;
         else                                       e->type = CATALOG_TYPE_APP;
 
-        e->is_signed    = (e->sig_url[0] != '\0');
-        e->is_installed = (e->id[0] != '\0') && app_is_installed(e->id);
+        e->is_signed = (e->sig_url[0] != '\0');
 
         free(obj);
 
@@ -535,15 +553,10 @@ static void install_btn_cb(lv_event_t *e)
     if (idx < 0 || idx >= s_store.entry_count) return;
 
     catalog_entry_t *entry = &s_store.entries[idx];
+    if (!can_install_entry(entry)) return;
 
     if (!net_is_connected()) {
         toast_warn("No network connection");
-        return;
-    }
-
-    /* Re-check installed state */
-    if (entry->type == CATALOG_TYPE_APP && app_is_installed(entry->id)) {
-        toast_info("Already installed");
         return;
     }
 
@@ -552,8 +565,7 @@ static void install_btn_cb(lv_event_t *e)
     esp_err_t ret = appstore_install_entry(entry, NULL, NULL);
     if (ret == ESP_OK) {
         toast_show("Installed!", TOAST_SUCCESS, 3000);
-        entry->is_installed = true;
-        /* Go back and refresh the list so the [i] badge appears */
+        /* Go back and refresh the catalog list. */
         back_to_catalog_cb(NULL);
         build_catalog_list();
     } else if (ret == ESP_ERR_INVALID_CRC) {
@@ -608,12 +620,10 @@ static void remove_btn_cb(lv_event_t *e)
     if (idx < 0 || idx >= s_store.entry_count) return;
 
     catalog_entry_t *entry = &s_store.entries[idx];
-
     char path[300];
-    snprintf(path, sizeof(path), "%s/%s.app.elf", APPS_DIR, entry->id);
+    if (!find_legacy_app(entry, path, sizeof(path))) return;
 
     if (remove(path) == 0) {
-        entry->is_installed = false;
         toast_show("App removed", TOAST_SUCCESS, 2000);
         ESP_LOGI(TAG, "Removed: %s", path);
         back_to_catalog_cb(NULL);
@@ -716,7 +726,8 @@ static void show_detail(int idx)
     /* Type badge */
     const char *type_label =
         (entry->type == CATALOG_TYPE_FIRMWARE) ? "Type: Firmware Update" :
-        (entry->type == CATALOG_TYPE_DRIVER)   ? "Type: Driver"          : "Type: App";
+        (entry->type == CATALOG_TYPE_DRIVER)   ? "Type: Driver"          :
+        (entry->type == CATALOG_TYPE_WM)       ? "Type: Window Manager"  : "Type: App";
     lv_obj_t *type_lbl = lv_label_create(content);
     lv_label_set_text(type_lbl, type_label);
     lv_obj_set_width(type_lbl, LV_PCT(100));
@@ -794,13 +805,13 @@ static void show_detail(int idx)
         lv_obj_t *ota_btn = create_action_button(btn_row, btn_label, 120);
         lv_obj_align(ota_btn, LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_add_event_cb(ota_btn, ota_btn_cb, LV_EVENT_CLICKED, NULL);
-    } else {
-        /* App: Install + optionally Remove */
+    } else if (can_install_entry(entry)) {
         lv_obj_t *install_btn = create_action_button(btn_row, "Install", 100);
         lv_obj_align(install_btn, LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_add_event_cb(install_btn, install_btn_cb, LV_EVENT_CLICKED, NULL);
 
-        if (app_is_installed(entry->id)) {
+        char legacy_path[300];
+        if (find_legacy_app(entry, legacy_path, sizeof(legacy_path))) {
             lv_obj_t *remove_btn = create_action_button(btn_row, "Remove", 100);
             lv_obj_align(remove_btn, LV_ALIGN_LEFT_MID, 110, 0);
             lv_obj_add_event_cb(remove_btn, remove_btn_cb, LV_EVENT_CLICKED, NULL);
@@ -874,9 +885,8 @@ static void build_catalog_list(void)
         lv_obj_set_style_pad_row(row, 2, LV_PART_MAIN);
 
         char top_line[80];
-        snprintf(top_line, sizeof(top_line), "> %s%s%s   %s",
+        snprintf(top_line, sizeof(top_line), "> %s%s   %s",
                  e->name,
-                 e->is_installed ? " [i]" : "",
                  (e->type == CATALOG_TYPE_DRIVER) ? " [drv]" : "",
                  e->version);
 
@@ -1038,12 +1048,6 @@ static void refresh_server_cb(lv_event_t *e)
         /* Replace in-memory catalog with the fresh data */
         memcpy(s_store.entries, fetched, sizeof(catalog_entry_t) * (size_t)count);
         s_store.entry_count = count;
-
-        /* Mark installed state */
-        for (int i = 0; i < s_store.entry_count; i++) {
-            catalog_entry_t *en = &s_store.entries[i];
-            en->is_installed = (en->type == CATALOG_TYPE_APP) && app_is_installed(en->id);
-        }
 
         /* Persist as local cache */
         save_catalog_cache();
