@@ -20,6 +20,7 @@
 #include "drv_epaper_gdeq031t10.h"
 #include "drv_kbd_tca8418.h"
 #include "drv_touch_cst328.h"
+#include "drv_radio_sx1262.h"
 #endif
 
 #ifndef THISTLE_BUS_INIT_HOST_TEST
@@ -181,6 +182,26 @@ esp_err_t board_builtin_driver_init(const char *id, const char *hal_type,
                  (void *)cfg.i2c_bus, cfg.i2c_addr, cfg.pin_int, cfg.pin_rst);
         return hal_input_register(drv_touch_cst328_get(), &cfg);
     }
+
+    // ── Radio: SX1262 ────────────────────────────────────────────────────────
+if (strcmp(id, "com.thistle.drv.radio-sx1262") == 0) {
+    static radio_sx1262_config_t cfg;
+    int spi_bus_idx = json_int(config_json, "spi_bus", -1);
+    cfg.spi_host     = (spi_host_device_t)(intptr_t)hal_bus_get_spi(spi_bus_idx);
+    cfg.pin_cs       = (gpio_num_t)json_int(config_json, "cs", -1);
+    cfg.pin_reset    = (gpio_num_t)json_int(config_json, "rst", -1);
+    cfg.pin_busy     = (gpio_num_t)json_int(config_json, "busy", -1);
+    cfg.pin_dio1     = (gpio_num_t)json_int(config_json, "dio1", -1);
+    cfg.spi_clock_hz = json_int(config_json, "spi_clock_hz", 8000000);
+    if (spi_bus_idx < 0 || cfg.pin_cs < 0 || cfg.pin_reset < 0 || cfg.pin_busy < 0 || cfg.pin_dio1 < 0) {
+        ESP_LOGW(TAG, "radio-sx1262: incomplete board pins (spi_bus=%d cs=%d rst=%d busy=%d dio1=%d) — skipping",
+                 spi_bus_idx, cfg.pin_cs, cfg.pin_reset, cfg.pin_busy, cfg.pin_dio1);
+        return ESP_OK;
+    }
+    ESP_LOGI(TAG, "radio-sx1262: spi_bus=%d cs=%d rst=%d busy=%d dio1=%d",
+             spi_bus_idx, cfg.pin_cs, cfg.pin_reset, cfg.pin_busy, cfg.pin_dio1);
+    return hal_radio_register(drv_radio_sx1262_get(), &cfg);
+}
 
     ESP_LOGW(TAG, "no builtin for driver id=%s — skipping", id);
     return ESP_OK;
