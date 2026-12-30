@@ -59,7 +59,7 @@ const AD_TYPE_MFG_DATA: u8 = 0xFF;
 // NimBLE FFI (hardware only)
 // ---------------------------------------------------------------------------
 
-#[cfg(target_os = "espidf")]
+#[cfg(all(target_os = "espidf", feature = "ble-hardware"))]
 extern "C" {
     fn ble_gap_disc(
         own_addr_type: u8,
@@ -71,7 +71,7 @@ extern "C" {
     fn ble_gap_disc_cancel() -> i32;
 }
 
-#[cfg(target_os = "espidf")]
+#[cfg(all(target_os = "espidf", feature = "ble-hardware"))]
 #[repr(C)]
 struct BleGapDiscParams {
     itvl: u16,
@@ -83,7 +83,7 @@ struct BleGapDiscParams {
 }
 
 /// Minimal GAP discovery event — we read fields via raw-pointer offsets.
-#[cfg(target_os = "espidf")]
+#[cfg(all(target_os = "espidf", feature = "ble-hardware"))]
 #[repr(C)]
 struct BleGapDiscEvent {
     event_type: u8,
@@ -564,7 +564,7 @@ fn parse_adv_data(raw: &[u8], device: &mut BleDevice) {
 ///   offset 16: disc.data (pointer)
 ///
 /// We read these via raw byte-offset pointer arithmetic.
-#[cfg(target_os = "espidf")]
+#[cfg(all(target_os = "espidf", feature = "ble-hardware"))]
 unsafe extern "C" fn scan_event_cb(event: *mut BleGapDiscEvent, _arg: *mut c_void) -> i32 {
     if event.is_null() {
         return 0;
@@ -657,7 +657,7 @@ pub extern "C" fn rs_ble_scanner_start(scan_type: u8, duration_ms: u32) -> i32 {
             s.scan_duration_ms = duration_ms;
             s.scanning = true;
 
-            #[cfg(target_os = "espidf")]
+            #[cfg(all(target_os = "espidf", feature = "ble-hardware"))]
             {
                 let params = BleGapDiscParams {
                     itvl: 0,
@@ -714,7 +714,7 @@ pub extern "C" fn rs_ble_scanner_stop() -> i32 {
             }
             s.scanning = false;
 
-            #[cfg(target_os = "espidf")]
+            #[cfg(all(target_os = "espidf", feature = "ble-hardware"))]
             {
                 // SAFETY: NimBLE FFI call, no parameters.
                 unsafe {
