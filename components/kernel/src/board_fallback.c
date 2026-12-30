@@ -231,12 +231,12 @@ static const char *JSON_RAK3312 =
 "{\n"
 "    \"board\": { \"name\": \"RAK WisBlock RAK3312\", \"arch\": \"esp32s3\", \"board_id\": \"rak3312\", \"version\": \"1.0\" },\n"
 "    \"buses\": {\n"
-"        \"spi\": [],\n"
+"        \"spi\": [{\"host\": 1, \"mosi\": 11, \"miso\": 13, \"sclk\": 12, \"max_transfer_bytes\": 4096}],\n"
 "        \"i2c\": [{ \"port\": 0, \"sda\": 4, \"scl\": 5, \"freq_hz\": 400000 }]\n"
 "    },\n"
 "    \"drivers\": [\n"
 "        { \"id\": \"com.thistle.drv.radio-sx1262\", \"hal\": \"radio\", \"entry\": \"radio-sx1262.drv.elf\",\n"
-"          \"config\": { \"spi_bus\": -1, \"cs\": -1, \"dio1\": -1, \"rst\": -1, \"busy\": -1, \"internal\": true } }\n"
+"          \"config\": { \"spi_bus\": 0, \"cs\": 8, \"dio1\": 14, \"rst\": 15, \"busy\": 16, \"internal\": true } }\n"
 "    ]\n"
 "}\n";
 
