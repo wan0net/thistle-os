@@ -95,12 +95,14 @@ static const struct esp_elfsym g_esp_libc_elfsyms[] = {
     /* newlib */
 
     ESP_ELFSYM_EXPORT(__errno),
+    #if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)
     ESP_ELFSYM_EXPORT(__getreent),
 #ifdef __HAVE_LOCALE_INFO__
     ESP_ELFSYM_EXPORT(__locale_ctype_ptr),
 #else
     ESP_ELFSYM_EXPORT(_ctype_),
 #endif
+    #endif
 
     /* math */
 
